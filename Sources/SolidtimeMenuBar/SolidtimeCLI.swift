@@ -151,10 +151,13 @@ struct SolidtimeCLI {
         )
     }
 
-    static func start(project: ProjectSummary?, description: String) throws {
+    static func start(project: ProjectSummary?, description: String, billable: Bool) throws {
         var arguments = ["start", "--force"]
         if let project {
             arguments += ["--project", project.name]
+        }
+        if billable {
+            arguments.append("--billable")
         }
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {

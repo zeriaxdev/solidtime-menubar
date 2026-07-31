@@ -14,6 +14,7 @@ final class TimerModel: ObservableObject {
 
     @Published var draftDescription = ""
     @Published var draftProject: ProjectSummary?
+    @Published var draftBillable = false
 
     /// Seconds between API polls. The visible clock updates every second
     /// regardless, so this only needs to catch changes made elsewhere.
@@ -82,9 +83,9 @@ final class TimerModel: ObservableObject {
             self.errorMessage = nil
             tick()
 
-            if projects.isEmpty {
-                projects = try await Task.detached { try SolidtimeCLI.projects() }.value
-            }
+            // Reloaded every poll rather than once: a first failure used to leave
+            // the list permanently empty.
+            projects = try await Task.detached { try SolidtimeCLI.projects() }.value
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -101,7 +102,10 @@ final class TimerModel: ObservableObject {
             } else {
                 let project = draftProject
                 let description = draftDescription
-                try await Task.detached { try SolidtimeCLI.start(project: project, description: description) }.value
+                let billable = draftBillable
+                try await Task.detached {
+                    try SolidtimeCLI.start(project: project, description: description, billable: billable)
+                }.value
                 draftDescription = ""
             }
         } catch {
@@ -111,18 +115,22 @@ final class TimerModel: ObservableObject {
         await refresh()
     }
 
-    /// Switches project without losing time: the CLI's --force stops the
-    /// running entry before starting the new one.
-    func start(project: ProjectSummary) async {
+    /// Picking a project while idle only arms the next entry, the way the web
+    /// tracker bar does. While a timer runs it switches immediately, and the
+    /// CLI's --force closes the old entry so no time is lost or doubled.
+    func choose(project: ProjectSummary) async {
+        draftProject = project
+        guard status.running else { return }
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
 
         do {
-            let description = draftDescription
-            try await Task.detached { try SolidtimeCLI.start(project: project, description: description) }.value
-            draftDescription = ""
-            draftProject = project
+            let description = status.description ?? ""
+            let billable = status.billable ?? false
+            try await Task.detached {
+                try SolidtimeCLI.start(project: project, description: description, billable: billable)
+            }.value
         } catch {
             errorMessage = error.localizedDescription
             return
