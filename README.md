@@ -54,16 +54,17 @@ To launch it at login: System Settings → General → Login Items → add `Soli
 The menu bar shows a timer glyph, filled with a running clock next to it while tracking, plain when
 idle. Click it for the dropdown:
 
-- **Play/pause button** — starts or stops the timer.
-- **Today / This week** — tracked hours, with billable amounts underneath when there are any.
-- **Start on** — click a project to start tracking it immediately. Switching while a timer runs
-  stops the old entry first, so no time is lost or double-counted.
-- **Refresh**, **Open solidtime**, **Quit**.
+- **Tracker row** — type what you are working on and press Enter, or hit the play button. Shows the
+  current project, a billable toggle and a live clock.
+- **Today / This week** — tracked hours and billable amounts.
+- **Projects** — pick one to arm the next entry. While a timer runs, picking switches to it and
+  closes the old entry, so no time is lost or double-counted.
+- **Refresh** ⌘R, **Open solidtime** ⌘O, **Quit** ⌘Q.
 
 ## How it works
 
-The app runs `solidtime status --json`, `solidtime projects --json` and
-`solidtime --today --total --format plain`, and parses the results. That means:
+The app runs `solidtime snapshot`, which returns the timer state, projects and today/week totals as
+one JSON document with its API calls issued concurrently. That means:
 
 - One implementation of the solidtime API, in the CLI, rather than two.
 - Configuration and your API token live in `~/.config/solidtime/config.toml` only. This app stores
@@ -75,8 +76,13 @@ The app runs `solidtime status --json`, `solidtime projects --json` and
   defaults write dev.zeriax.solidtime-menubar solidtimeBinaryPath /path/to/solidtime
   ```
 
-The visible clock ticks locally from the running entry's start timestamp and the API is polled once
-a minute, so the second-by-second display costs nothing.
+The visible clock is derived from the running entry's start timestamp rather than stored, so it
+cannot drift, and it only ticks while the menu is open. The API is polled every 90 seconds and
+whenever the menu opens. Starting and stopping update the UI immediately and reconcile afterwards.
+
+The menu itself is a real `NSMenu`, so highlight, materials, keyboard navigation and dismissal are
+the system's rather than an imitation. Only the tracker row is a custom view, because a menu cannot
+host a text field.
 
 ## Development
 

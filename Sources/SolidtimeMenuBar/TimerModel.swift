@@ -1,103 +1,97 @@
-import Foundation
-import SwiftUI
+import AppKit
 
-/// Holds everything the menu shows. The clock ticks locally from the entry's
-/// start timestamp; the API is polled far less often than once a second.
+/// Owns timer state and talks to the CLI. Deliberately free of any UI: the menu
+/// reads from it and is told when to redraw.
 @MainActor
-final class TimerModel: ObservableObject {
-    @Published private(set) var status: TimerStatus = .idle
-    @Published private(set) var projects: [ProjectSummary] = []
-    @Published private(set) var today: Totals = .zero
-    @Published private(set) var week: Totals = .zero
-    @Published private(set) var errorMessage: String?
-    @Published private(set) var isBusy = false
+final class TimerModel {
+    private(set) var status = TimerStatus()
+    private(set) var projects: [ProjectSummary] = []
+    private(set) var today = Totals()
+    private(set) var week = Totals()
+    private(set) var currency = ""
+    private(set) var errorMessage: String?
+    private(set) var isBusy = false
 
-    @Published var draftDescription = ""
-    @Published var draftProject: ProjectSummary?
-    @Published var draftBillable = false
+    var draftDescription = ""
+    var draftProject: ProjectSummary?
+    var draftBillable = false
 
-    /// Seconds between API polls. The visible clock updates every second
-    /// regardless, so this only needs to catch changes made elsewhere.
-    private let pollInterval: TimeInterval = 60
-    private var clockTimer: Timer?
+    /// Called whenever anything visible changes.
+    var onChange: (() -> Void)?
+
+    /// Seconds between polls. The clock is computed locally from the entry's
+    /// start date, so this only needs to catch changes made elsewhere.
+    private let pollInterval: TimeInterval = 90
     private var pollTimer: Timer?
 
-    /// Recomputed every tick so the menu bar clock advances without an API call.
-    @Published private(set) var elapsed: TimeInterval = 0
-
     init() {
-        startTimers()
-        Task { await refresh() }
-    }
-
-    // No deinit: the model lives as long as the app, and Swift 6 will not let a
-    // nonisolated deinit touch main-actor state anyway.
-
-    private func startTimers() {
-        clockTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
         pollTimer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
             Task { await self?.refresh() }
         }
+        Task { await refresh() }
     }
 
-    private func tick() {
-        guard status.running, let start = status.start else {
-            elapsed = 0
-            return
-        }
-        elapsed = max(0, Date().timeIntervalSince(start))
+    /// Live elapsed time, derived rather than stored so it never drifts.
+    var elapsed: TimeInterval {
+        guard status.running, let start = status.start else { return 0 }
+        return max(0, Date().timeIntervalSince(start))
     }
 
-    /// The menu bar title: a clock while running, nothing while idle so the
-    /// icon stays compact.
     var menuBarTitle: String {
-        status.running ? Self.format(elapsed) : ""
+        status.running ? Self.format(elapsed, includeSeconds: false) : ""
     }
 
-    static func format(_ interval: TimeInterval) -> String {
+    static func format(_ interval: TimeInterval, includeSeconds: Bool = true) -> String {
         let total = Int(max(0, interval))
         let hours = total / 3600
         let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
+        if includeSeconds {
+            return String(format: "%d:%02d:%02d", hours, minutes, total % 60)
         }
-        return String(format: "%d:%02d", minutes, seconds)
-    }
-
-    static func formatHours(_ hours: Double) -> String {
-        String(format: "%.2f h", hours)
+        return String(format: "%d:%02d", hours, minutes)
     }
 
     func refresh() async {
         do {
-            let status = try await Task.detached { try SolidtimeCLI.status() }.value
-            let today = try await Task.detached { try SolidtimeCLI.totals(period: "--today") }.value
-            let week = try await Task.detached { try SolidtimeCLI.totals(period: "--this-week") }.value
-
-            self.status = status
-            self.today = today
-            self.week = week
-            self.errorMessage = nil
-            tick()
-
-            // Reloaded every poll rather than once: a first failure used to leave
-            // the list permanently empty.
-            projects = try await Task.detached { try SolidtimeCLI.projects() }.value
+            let snapshot = try await Task.detached { try SolidtimeCLI.snapshot() }.value
+            status = snapshot.status
+            projects = snapshot.projects
+            today = snapshot.today
+            week = snapshot.week
+            currency = snapshot.currency
+            // Partial failures are reported without discarding the good sections.
+            errorMessage = snapshot.errors?.first
         } catch {
             errorMessage = error.localizedDescription
         }
+        onChange?()
     }
 
     func toggle() async {
         guard !isBusy else { return }
         isBusy = true
-        defer { isBusy = false }
+        onChange?()
+
+        // Optimistic: flip the state now so the menu bar reacts on click rather
+        // than after a network round trip. refresh() reconciles with reality.
+        let wasRunning = status.running
+        if wasRunning {
+            status = TimerStatus()
+        } else {
+            status = TimerStatus(
+                running: true,
+                description: draftDescription,
+                project: draftProject?.name,
+                projectID: draftProject?.id,
+                color: draftProject?.color,
+                billable: draftBillable,
+                start: Date()
+            )
+        }
+        onChange?()
 
         do {
-            if status.running {
+            if wasRunning {
                 try await Task.detached { try SolidtimeCLI.stop() }.value
             } else {
                 let project = draftProject
@@ -110,8 +104,9 @@ final class TimerModel: ObservableObject {
             }
         } catch {
             errorMessage = error.localizedDescription
-            return
         }
+
+        isBusy = false
         await refresh()
     }
 
@@ -120,10 +115,16 @@ final class TimerModel: ObservableObject {
     /// CLI's --force closes the old entry so no time is lost or doubled.
     func choose(project: ProjectSummary) async {
         draftProject = project
-        guard status.running else { return }
-        guard !isBusy else { return }
+        guard status.running, !isBusy else {
+            onChange?()
+            return
+        }
+
         isBusy = true
-        defer { isBusy = false }
+        status.project = project.name
+        status.projectID = project.id
+        status.color = project.color
+        onChange?()
 
         do {
             let description = status.description ?? ""
@@ -133,8 +134,9 @@ final class TimerModel: ObservableObject {
             }.value
         } catch {
             errorMessage = error.localizedDescription
-            return
         }
+
+        isBusy = false
         await refresh()
     }
 }

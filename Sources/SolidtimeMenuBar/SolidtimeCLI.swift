@@ -17,7 +17,7 @@ enum CLIError: LocalizedError {
 }
 
 struct TimerStatus: Decodable {
-    var running: Bool
+    var running = false
     var id: String?
     var description: String?
     var project: String?
@@ -25,12 +25,10 @@ struct TimerStatus: Decodable {
     var color: String?
     var billable: Bool?
     var start: Date?
-    var seconds: Int?
 
     enum CodingKeys: String, CodingKey {
-        case running, id, description, project, billable, start, seconds
+        case running, id, description, project, billable, start, color
         case projectID = "project_id"
-        case color
     }
 
     /// What to show as the entry's name, mirroring the CLI's own precedence.
@@ -39,8 +37,6 @@ struct TimerStatus: Decodable {
         if let project, !project.isEmpty { return project }
         return "Untitled"
     }
-
-    static let idle = TimerStatus(running: false)
 }
 
 struct ProjectSummary: Decodable, Identifiable, Hashable {
@@ -55,17 +51,25 @@ struct ProjectSummary: Decodable, Identifiable, Hashable {
     }
 }
 
-/// Totals for a period, parsed from `--format plain --total`.
-struct Totals {
-    var hours: Double
-    var amount: Double
+struct Totals: Decodable {
+    var hours: Double = 0
+    var amount: Double = 0
+}
 
-    static let zero = Totals(hours: 0, amount: 0)
+/// One `solidtime snapshot` document: everything the menu needs, from a single
+/// process with its API calls issued concurrently.
+struct Snapshot: Decodable {
+    var status = TimerStatus()
+    var projects: [ProjectSummary] = []
+    var today = Totals()
+    var week = Totals()
+    var currency = ""
+    var errors: [String]?
 }
 
 /// Wraps the `solidtime` binary. A GUI app does not inherit the shell's PATH,
 /// so the binary is looked up in the places Homebrew and Go install it.
-struct SolidtimeCLI {
+enum SolidtimeCLI {
     static let searchPaths = [
         "/opt/homebrew/bin/solidtime",
         "/usr/local/bin/solidtime",
@@ -111,44 +115,22 @@ struct SolidtimeCLI {
         return String(data: outputData, encoding: .utf8) ?? ""
     }
 
-    static func status() throws -> TimerStatus {
-        let json = try run(["status", "--json"])
-        guard let data = json.data(using: .utf8) else { return .idle }
+    static func snapshot() throws -> Snapshot {
+        let json = try run(["snapshot"])
+        guard let data = json.data(using: .utf8) else { return Snapshot() }
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
-            let text = try decoder.singleValueContainer().decode(String.self)
-            let formatter = ISO8601DateFormatter()
-            guard let date = formatter.date(from: text) else {
+            let container = try decoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            guard let date = ISO8601DateFormatter().date(from: text) else {
                 throw DecodingError.dataCorruptedError(
-                    in: try decoder.singleValueContainer(),
-                    debugDescription: "unexpected timestamp \(text)"
+                    in: container, debugDescription: "unexpected timestamp \(text)"
                 )
             }
             return date
         }
-        return try decoder.decode(TimerStatus.self, from: data)
-    }
-
-    static func projects() throws -> [ProjectSummary] {
-        let json = try run(["projects", "--json"])
-        guard let data = json.data(using: .utf8) else { return [] }
-        return try JSONDecoder().decode([ProjectSummary].self, from: data)
-    }
-
-    /// `--total --format plain` emits one line: label, hours, and amount when
-    /// there is money to show. A period with no entries prints nothing.
-    static func totals(period: String) throws -> Totals {
-        let output = try run([period, "--total", "--format", "plain"])
-        let fields = output
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(separator: "\t", omittingEmptySubsequences: false)
-        guard fields.count >= 2 else { return .zero }
-
-        return Totals(
-            hours: Double(fields[1]) ?? 0,
-            amount: fields.count >= 3 ? (Double(fields[2]) ?? 0) : 0
-        )
+        return try decoder.decode(Snapshot.self, from: data)
     }
 
     static func start(project: ProjectSummary?, description: String, billable: Bool) throws {
