@@ -17,7 +17,9 @@ final class TrackerItemView: NSView {
 
     init(model: TimerModel) {
         self.model = model
-        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 74))
+        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 58))
+        // Track the menu's width instead of forcing it wider than the items.
+        autoresizingMask = [.width]
         build()
         // Only ticks while the menu is open, so an idle app costs nothing.
         clockTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -57,9 +59,13 @@ final class TrackerItemView: NSView {
         addSubview(projectLabel)
 
         billableButton.title = ""
-        billableButton.image = NSImage(systemSymbolName: "eurosign", accessibilityDescription: "Billable")
-        billableButton.bezelStyle = .accessoryBarAction
+        billableButton.image = NSImage(
+            systemSymbolName: "dollarsign.circle",
+            accessibilityDescription: "Billable"
+        )
+        billableButton.isBordered = false
         billableButton.setButtonType(.toggle)
+        billableButton.imageScaling = .scaleProportionallyDown
         billableButton.target = self
         billableButton.action = #selector(toggleBillable)
         billableButton.translatesAutoresizingMaskIntoConstraints = false
@@ -78,30 +84,36 @@ final class TrackerItemView: NSView {
         button.translatesAutoresizingMaskIntoConstraints = false
         addSubview(button)
 
+        // Matches the inset AppKit uses for a menu item's text, so the field
+        // lines up with "Refresh" below rather than floating.
+        let inset: CGFloat = 14
+
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            field.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            field.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -10),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            field.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+            field.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -12),
 
             projectDot.leadingAnchor.constraint(equalTo: field.leadingAnchor),
             projectDot.centerYAnchor.constraint(equalTo: projectLabel.centerYAnchor),
-            projectDot.widthAnchor.constraint(equalToConstant: 8),
-            projectDot.heightAnchor.constraint(equalToConstant: 8),
+            projectDot.widthAnchor.constraint(equalToConstant: 7),
+            projectDot.heightAnchor.constraint(equalToConstant: 7),
 
             projectLabel.leadingAnchor.constraint(equalTo: projectDot.trailingAnchor, constant: 6),
-            projectLabel.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 9),
+            projectLabel.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 7),
+            projectLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
 
-            billableButton.leadingAnchor.constraint(equalTo: projectLabel.trailingAnchor, constant: 8),
+            billableButton.leadingAnchor.constraint(equalTo: projectLabel.trailingAnchor, constant: 7),
             billableButton.centerYAnchor.constraint(equalTo: projectLabel.centerYAnchor),
-            billableButton.widthAnchor.constraint(equalToConstant: 24),
+            billableButton.widthAnchor.constraint(equalToConstant: 15),
+            billableButton.heightAnchor.constraint(equalToConstant: 15),
 
             clock.trailingAnchor.constraint(equalTo: field.trailingAnchor),
             clock.centerYAnchor.constraint(equalTo: projectLabel.centerYAnchor),
 
-            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
             button.centerYAnchor.constraint(equalTo: centerYAnchor),
-            button.widthAnchor.constraint(equalToConstant: 34),
-            button.heightAnchor.constraint(equalToConstant: 34),
+            button.widthAnchor.constraint(equalToConstant: 26),
+            button.heightAnchor.constraint(equalToConstant: 26),
         ])
     }
 
@@ -125,9 +137,11 @@ final class TrackerItemView: NSView {
         billableButton.contentTintColor = billableButton.state == .on ? .controlAccentColor : .secondaryLabelColor
 
         let symbol = running ? "stop.fill" : "play.fill"
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: running ? "Stop" : "Start")
+        let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: running ? "Stop" : "Start")?
+            .withSymbolConfiguration(config)
         button.contentTintColor = .white
-        button.layer?.cornerRadius = 17
+        button.layer?.cornerRadius = 13
         button.layer?.backgroundColor = (running ? NSColor.systemRed : NSColor.controlAccentColor).cgColor
         button.isEnabled = !model.isBusy
 

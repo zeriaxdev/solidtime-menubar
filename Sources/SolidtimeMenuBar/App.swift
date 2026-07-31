@@ -129,18 +129,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         var value = String(format: "%.2f h", totals.hours)
         if totals.amount > 0 {
-            value += String(format: "   %@%.0f", model.currency, totals.amount)
+            value += String(format: "  ·  %@%.0f", model.currency, totals.amount)
         }
+
+        // A right-aligned tab stop, so both rows line their numbers up instead
+        // of landing wherever the default tab interval falls.
+        let layout = NSMutableParagraphStyle()
+        layout.tabStops = [NSTextTab(textAlignment: .right, location: 190)]
 
         let text = NSMutableAttributedString(
             string: title,
-            attributes: [.font: NSFont.systemFont(ofSize: 13)]
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 13),
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: layout,
+            ]
         )
         text.append(NSAttributedString(
             string: "\t" + value,
             attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium),
-                .foregroundColor: NSColor.secondaryLabelColor,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: layout,
             ]
         ))
         item.attributedTitle = text

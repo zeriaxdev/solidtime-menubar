@@ -4,12 +4,15 @@ import Foundation
 /// menu can say what to do rather than dumping a stderr blob.
 enum CLIError: LocalizedError {
     case binaryNotFound
+    case outdated
     case failed(String)
 
     var errorDescription: String? {
         switch self {
         case .binaryNotFound:
-            return "solidtime not found. Install it with: brew install zeriaxdev/tap/solidtime"
+            return "solidtime not found — brew install zeriaxdev/tap/solidtime"
+        case .outdated:
+            return "solidtime is out of date — brew upgrade zeriaxdev/tap/solidtime"
         case .failed(let message):
             return message
         }
@@ -110,6 +113,10 @@ enum SolidtimeCLI {
 
         guard process.terminationStatus == 0 else {
             let message = String(data: errorData, encoding: .utf8) ?? "solidtime exited \(process.terminationStatus)"
+            // A CLI predating a command this app relies on reports it this way.
+            if message.contains("unknown command") {
+                throw CLIError.outdated
+            }
             throw CLIError.failed(message.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return String(data: outputData, encoding: .utf8) ?? ""
